@@ -27,8 +27,16 @@ funcionalidad sin romper nada y el menor cuando se corrige un defecto.
   `GHCR_TOKEN`).
 - `README.md`: sección "Integración continua" con los enlaces a Jenkins,
   GitHub Actions, GitLab CI/CD, el CHANGELOG y las etiquetas del repositorio.
+- `docs/diagrama_arquitectura.png`: el diagrama de arquitectura ahora es una
+  imagen referenciada desde `README.md`, en lugar de arte ASCII dentro de un
+  bloque de código.
 
 ### Fixed
+
+- `README.md` estaba doblemente codificado (UTF-8 interpretado como cp1252):
+  los acentos se mostraban como "AplicaciÃ³n" y el árbol de carpetas como
+  "â"œâ"€". Se reparó la codificación de las 47 líneas afectadas en GitHub y
+  GitLab.
 
 - YAML inválido en GitLab CI: dos puntos dentro de los `echo` de la etapa
   `e2e` hacían que GitLab interpretara la línea como un mapa y el pipeline #1
