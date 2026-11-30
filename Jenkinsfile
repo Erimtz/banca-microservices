@@ -14,6 +14,13 @@ pipeline {
         timeout(time: 40, unit: 'MINUTES')
     }
 
+    triggers {
+        // Retroalimentación Entrega 2: el disparo queda versionado en el
+        // Jenkinsfile junto al resto del pipeline, en lugar de vivir solo en
+        // la configuración del job. Consulta el repositorio cada 5 minutos.
+        pollSCM('H/5 * * * *')
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -29,7 +36,26 @@ pipeline {
             steps {
                 // Construye las imágenes de los dos contenedores de la Entrega 1
                 sh 'docker compose build'
-                sh 'docker images --format "{{.Repository}}:{{.Tag}} | {{.Size}}" | grep banca/ || true'
+
+                // Retroalimentación Entrega 2: cada imagen queda etiquetada con
+                // el número de build y con el commit que la produjo, además de
+                // la etiqueta fija 1.0.0 que usa docker-compose.yml.
+                sh '''
+set -eu
+
+echo "=== Etiquetar las imagenes con build y commit ==="
+SHA=$(git rev-parse --short HEAD)
+for svc in cliente-service cuenta-service; do
+    base="banca/${svc}:1.0.0"
+    docker tag "$base" "banca/${svc}:build-${BUILD_NUMBER}"
+    docker tag "$base" "banca/${svc}:${SHA}"
+    docker tag "$base" "banca/${svc}:build-${BUILD_NUMBER}-${SHA}"
+    docker image inspect --format 'etiqueta {{.RepoTags}} | creado {{.Created}}' "banca/${svc}:build-${BUILD_NUMBER}-${SHA}"
+done
+
+echo "=== Imagenes del proyecto ==="
+docker images --format "{{.Repository}}:{{.Tag}} | {{.Size}} | {{.CreatedSince}}" | grep '^banca/' | sort
+'''
             }
         }
 
