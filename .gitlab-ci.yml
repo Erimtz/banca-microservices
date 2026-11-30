@@ -80,7 +80,7 @@ e2e:
       echo "CLIENTE_ID=$CID" >> /tmp/ids.env
       echo "CUENTA_ID=$AID" >> /tmp/ids.env
 
-    - echo "=== Ida: cuenta-service llama a cliente-service ==="
+    - 'echo "=== Ida: cuenta-service llama a cliente-service ==="'
     - |
       set -eu
       . /tmp/ids.env
@@ -89,7 +89,7 @@ e2e:
       echo "$RESP" | jq -e ".cuenta.id == $CUENTA_ID"
       echo "$RESP" | jq -e ".titular.nombre == \"GitLab Roundtrip\""
 
-    - echo "=== Vuelta: cliente-service llama a cuenta-service ==="
+    - 'echo "=== Vuelta: cliente-service llama a cuenta-service ==="'
     - |
       set -eu
       . /tmp/ids.env
