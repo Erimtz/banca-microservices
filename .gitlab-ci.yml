@@ -1,0 +1,148 @@
+# ============================================================================
+# Segundo servicio de CI en la nube (GitLab CI/CD), en paralelo a GitHub
+# Actions y a Jenkins. Mismo flujo: pruebas unitarias de los dos servicios,
+# construccion de los contenedores, verificacion de ida y vuelta entre ellos
+# y publicacion de las imagenes en el GitHub Container Registry (GHCR).
+# ============================================================================
+
+stages:
+  - test
+  - e2e
+  - publish
+
+variables:
+  # Patron oficial de GitLab: el daemon de Docker corre como servicio
+  # "dind" (Docker-in-Docker) y el job se conecta a el por TLS.
+  DOCKER_TLS_CERTDIR: "/certs"
+  DOCKER_DRIVER: overlay2
+  # Etiqueta fija que usa docker-compose.yml; el registro la recibe igual.
+  IMAGE_TAG: "1.0.0"
+
+# ---------------------------------------------------------------------------
+# Etapa 1: pruebas unitarias con Maven (una ejecucion por servicio)
+# ---------------------------------------------------------------------------
+test:
+  stage: test
+  image: maven:3.9-eclipse-temurin-21
+  variables:
+    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  cache:
+    key: "$SERVICE-maven"
+    paths:
+      - .m2/repository
+  script:
+    - cd "$SERVICE"
+    - mvn -B -ntp test
+  parallel:
+    matrix:
+      - SERVICE: [cliente-service, cuenta-service ]
+
+# ---------------------------------------------------------------------------
+# Etapa 2: construir los contenedores de la Entrega 1 y verificar que los dos
+# se comunican por el nombre del servicio (misma prueba de ida y vuelta que
+# en GitHub Actions y en el pipeline de Jenkins).
+# ---------------------------------------------------------------------------
+e2e:
+  stage: e2e
+  image: docker:27-cli
+  services:
+    - docker:27-dind
+  before_script:
+    - apk add --no-cache jq
+  script:
+    - echo "=== Construir las imagenes de los dos microservicios ==="
+    - docker compose build
+
+    - echo "=== Levantar la pila y esperar los healthchecks ==="
+    - |
+      if ! docker compose up -d --wait --wait-timeout 300; then
+        echo "Los contenedores no quedaron healthy"
+        docker compose ps
+        docker compose logs --tail 100
+        exit 1
+      fi
+      docker compose ps
+
+    - echo "=== Guardar un dato en cada contenedor ==="
+    - |
+      set -eu
+      R1=$(docker compose exec -T cliente-service curl -fsS -X POST http://localhost:8081/api/clientes \
+        -H "Content-Type: application/json" \
+        -d '{"nombre":"GitLab Roundtrip","email":"gitlab@ejemplo.com","documento":"66666666"}')
+      echo "POST /api/clientes -> $R1"
+      CID=$(echo "$R1" | jq -r .id)
+
+      R2=$(docker compose exec -T cuenta-service curl -fsS -X POST http://localhost:8082/api/cuentas \
+        -H "Content-Type: application/json" \
+        -d "{\"numero\":\"4760000001\",\"tipo\":\"AHORRO\",\"saldo\":654321,\"clienteId\":$CID}")
+      echo "POST /api/cuentas -> $R2"
+      AID=$(echo "$R2" | jq -r .id)
+      echo "CLIENTE_ID=$CID" >> /tmp/ids.env
+      echo "CUENTA_ID=$AID" >> /tmp/ids.env
+
+    - echo "=== Ida: cuenta-service llama a cliente-service ==="
+    - |
+      set -eu
+      . /tmp/ids.env
+      RESP=$(docker compose exec -T cuenta-service curl -fsS "http://localhost:8082/api/cuentas/${CUENTA_ID}/titular")
+      echo "GET /api/cuentas/$CUENTA_ID/titular -> $RESP"
+      echo "$RESP" | jq -e ".cuenta.id == $CUENTA_ID"
+      echo "$RESP" | jq -e ".titular.nombre == \"GitLab Roundtrip\""
+
+    - echo "=== Vuelta: cliente-service llama a cuenta-service ==="
+    - |
+      set -eu
+      . /tmp/ids.env
+      RESP=$(docker compose exec -T cliente-service curl -fsS "http://localhost:8081/api/clientes/${CLIENTE_ID}/cuentas")
+      echo "GET /api/clientes/$CLIENTE_ID/cuentas -> $RESP"
+      echo "$RESP" | jq -e ".cliente.id == $CLIENTE_ID"
+      echo "$RESP" | jq -e ".cuentas | length >= 1"
+
+    - echo "=== El volumen conserva el dato tras reiniciar el contenedor ==="
+    - |
+      set -eu
+      . /tmp/ids.env
+      docker compose restart cuenta-service
+      for i in $(seq 1 30); do
+        h=$(docker compose exec -T cuenta-service curl -fsS http://localhost:8082/actuator/health || true)
+        if echo "$h" | grep -q '"status":"UP"'; then break; fi
+        sleep 3
+      done
+      RESP=$(docker compose exec -T cuenta-service curl -fsS "http://localhost:8082/api/cuentas/${CUENTA_ID}")
+      echo "GET /api/cuentas/$CUENTA_ID tras restart -> $RESP"
+      echo "$RESP" | jq -e ".numero == \"4760000001\""
+
+    - echo "=== Logs de la llamada cruzada ==="
+    - docker compose logs cliente-service cuenta-service | grep -E "CuentasClient|ClientesClient" || true
+  after_script:
+    - docker compose ps
+    - docker compose logs --tail 50 || true
+    - docker compose down -v || true
+
+# ---------------------------------------------------------------------------
+# Etapa 3: publicar las imagenes en el GitHub Container Registry (GHCR).
+# Requiere la variable de CI GHCR_TOKEN (PAT de GitHub con write:packages).
+# Solo corre en main y solo si el token esta configurado.
+# ---------------------------------------------------------------------------
+publish:
+  stage: publish
+  image: docker:27-cli
+  services:
+    - docker:27-dind
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $GHCR_TOKEN'
+  script:
+    - echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+    - echo "=== Construir y publicar las imagenes con el commit ==="
+    - |
+      set -eu
+      docker compose build
+      for svc in cliente-service cuenta-service; do
+        src="banca/${svc}:${IMAGE_TAG}"
+        for name in "${IMAGE_TAG}" "${CI_COMMIT_SHORT_SHA}" "${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}"; do
+          docker tag "$src" "ghcr.io/erimtz/banca-${svc}:${name}"
+          docker push "ghcr.io/erimtz/banca-${svc}:${name}"
+        done
+      done
+      echo "=== Imagenes publicadas ==="
+      docker images --format "{{.Repository}}:{{.Tag}} | {{.Size}}" | grep '^ghcr.io/' | sort
