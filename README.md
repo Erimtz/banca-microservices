@@ -203,3 +203,20 @@ repository/
 | Imagen base runtime | `eclipse-temurin:21-jre` |
 
 Este repositorio es consumido por el pipeline de Jenkins (Entrega 2) mediante el credential store de Jenkins.
+
+---
+
+## Integración continua
+
+Tres herramientas construyen y prueban este proyecto en cada cambio:
+
+| Herramienta | Disparo | Enlace |
+|---|---|---|
+| Jenkins (local, en contenedor) | Poll SCM `H/5 * * * *`, declarado en el `Jenkinsfile` | http://localhost:8080 |
+| GitHub Actions | Cada push y pull request a `main` | https://github.com/Erimtz/banca-microservices/actions |
+| GitLab CI/CD | Cada push a `main` | https://gitlab.com/Erimtz/banca-microservices/-/pipelines |
+
+- Historial de versiones: [CHANGELOG.md](CHANGELOG.md), con etiquetas semánticas
+  (`v1.0.0` … `v2.1.0`) publicadas en https://github.com/Erimtz/banca-microservices/tags
+- El pipeline de GitLab termina publicando las imágenes en el GitHub Container
+  Registry: `ghcr.io/erimtz/banca-cliente-service` y `ghcr.io/erimtz/banca-cuenta-service`
