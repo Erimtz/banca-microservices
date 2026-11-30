@@ -20,6 +20,20 @@ funcionalidad sin romper nada y el menor cuando se corrige un defecto.
   `:<n>-<sha>`) además de la etiqueta fija `1.0.0` que usa
   `docker-compose.yml`. También es mejora pedida en la retroalimentación.
 - `CHANGELOG.md`: historial de versiones del proyecto.
+- `.gitlab-ci.yml`: segundo servicio de CI en la nube (GitLab CI/CD) con tres
+  etapas — pruebas Maven de los dos servicios en paralelo, construcción de los
+  contenedores con la prueba de ida y vuelta, y publicación de las imágenes en
+  el GitHub Container Registry (requiere las variables `GHCR_USER` y
+  `GHCR_TOKEN`).
+- `README.md`: sección "Integración continua" con los enlaces a Jenkins,
+  GitHub Actions, GitLab CI/CD, el CHANGELOG y las etiquetas del repositorio.
+
+### Fixed
+
+- YAML inválido en GitLab CI: dos puntos dentro de los `echo` de la etapa
+  `e2e` hacían que GitLab interpretara la línea como un mapa y el pipeline #1
+  fallara sin crear jobs; se envuelven entre comillas simples. Es el mismo
+  defecto que ya había fallado en GitHub Actions (commit `f93d672`).
 
 ## [2.1.0] - 2026-11-13
 
